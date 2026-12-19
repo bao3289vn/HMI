@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HMI</title><style>
+:root{color-scheme:dark}[hidden]{display:none!important}*{box-sizing:border-box}
+body{margin:0;background:#101418;color:#fff;font:16px/1.4 system-ui,sans-serif}
+main,header{max-width:960px;margin:auto;padding:12px 16px}
+header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+h1{font-size:20px;margin:0;flex:1 1 200px}h1 small{display:block;font-size:13px;font-weight:400;color:#9aa6b2}
+h2{font-size:14px;color:#6aa8ff;margin:20px 0 8px}
+.pill{padding:3px 10px;border-radius:99px;background:#1c232b;font-size:14px}
+.ok{color:#4fd18b}.warn{color:#f2a65a}.err{color:#ff7b7b}.muted{color:#9aa6b2}
+.grid{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.card{background:#1c232b;border-radius:8px;padding:10px 12px;min-width:0;overflow-wrap:anywhere}
+.card.on{background:#1e6b3f}.card.on .muted{color:#d6f5e3}
+.v{font-size:22px;font-weight:600}.row{margin-bottom:8px}
+.m{display:inline-block;margin:6px 6px 0 0;padding:3px 10px;border-radius:6px;background:#3a434d;font-size:14px}
+.m1{background:#1e7d48}.m2{background:#b53d3d}
+#lost{display:none;background:#b53d3d;text-align:center;padding:8px}
+button{font:600 17px system-ui,sans-serif;color:#fff;background:#3a434d;border:0;border-radius:8px;padding:12px 20px;min-height:48px;touch-action:manipulation}
+button:disabled{opacity:.5}.go{background:#1e7d48}.halt{background:#b53d3d}.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+input{font:20px system-ui;background:#101418;color:#fff;border:1px solid #3a434d;border-radius:8px;padding:10px;width:100%}
+dialog{background:#1c232b;color:#fff;border:0;border-radius:12px;padding:20px;width:min(92vw,360px)}dialog::backdrop{background:#000a}label{display:block;margin:10px 0;color:#9aa6b2}a{color:#6aa8ff}
+select{font:17px system-ui;min-height:48px;border-radius:8px;background:#3a434d;color:#fff;border:0;padding:0 12px}
+#lcd{display:block;width:100%;max-width:960px;margin:auto;image-rendering:auto;touch-action:none;border-radius:6px;background:#000;outline:0}
+#say{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#b53d3d;padding:12px 18px;border-radius:8px;max-width:90vw}#say:empty{display:none}
+.stale #lost{display:block}.stale main{opacity:.4}
+</style></head><body><div id="lost"></div><header><h1 id="brand">HMI</h1>
+<span class="pill" id="plc"></span><span class="pill" id="rtu"></span><span class="pill" id="guard"></span></header>
+<main><div class="btns"><button id="log"></button><button id="scr" hidden></button><button id="set" hidden></button><select id="pick" hidden></select></div><p class="muted" id="hint"></p>
+<canvas id="lcd" width="320" height="240" tabindex="0" hidden></canvas><div id="prog"></div><div id="funcs"></div><div id="tags"></div><p class="muted" id="esp"></p><p class="muted" id="foot"></p></main>
+<dialog id="dlg"><form method="dialog"><p id="q"></p><input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="8"><div class="btns"><button id="yes" value="1" class="go"></button><button value="0" id="no" formnovalidate></button></div></form></dialog>
+<dialog id="cfg"><form method="dialog" autocomplete="off"><p id="cq"></p>
+<label><span id="c1"></span><input id="chost" autocapitalize="off" spellcheck="false"></label>
+<label><span id="c2"></span><input id="cuser" autocapitalize="off" spellcheck="false"></label>
+<label><span id="c3"></span><input id="cpass" type="password"></label>
+<label><span id="c4"></span><input id="ckey" autocapitalize="off" spellcheck="false"></label>
+<div class="btns"><button value="1" class="go">OK</button><button value="0" id="cno"></button></div></form></dialog>
+<div id="say" role="alert"></div><script>
+const $=i=>document.getElementById(i);
+function el(t,c,x,...k){const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;e.append(...k);return e}
+function pill(i,x,c){$(i).textContent=x;$(i).className='pill '+c;$(i).hidden=!x}
+let vi=1;const T=(a,b)=>vi?a:b;
+const time=s=>(s>=3600?Math.floor(s/3600)+':'+String(Math.floor(s/60)%60).padStart(2,'0'):Math.floor(s/60))+':'+String(s%60).padStart(2,'0');
+function show(d){
+ last=d;vi=d.vi;if(!d.remote&&!cloud)out();document.title=d.brand;document.documentElement.lang=vi?'vi':'en';
+ $('brand').replaceChildren(d.brand,...(d.contact?[el('small','',d.contact)]:[]));
+ pill('plc',d.usePlc?(d.plc?(d.run?'PLC RUN':'PLC STOP'):T('PLC mất kết nối','PLC offline')):'',d.plc?(d.run?'ok':'warn'):'err');
+ pill('rtu',d.rtu?'RTU '+d.rtuOk+'/'+d.rtu:'',d.rtuOk==d.rtu?'ok':'err');
+ pill('guard',d.guard==2?T('PLC chưa giám sát HMI','PLC guard not working'):'','err');
+ const p=d.prog;
+ $('prog').replaceChildren(...(p?[el('h2','',T('CHƯƠNG TRÌNH','PROGRAM')),el('div','card','',
+  el('div','v '+(p.state==1?'ok':p.state==3?'err':''),p.text),
+  ...(p.state==1||p.state==3?[el('div','',p.step+'/'+p.count+'  '+p.name)]:[]),
+  ...(p.state==1?[el('div','muted',time(p.sec)+'  ·  '+p.wait)]:[]),
+  btns(p.state==1?[T('Dừng','Stop'),'halt','prog stop']:[T('Chạy','Start'),'go','prog start',T('Chạy chương trình?','Start the program?')],
+   p.ask&&[T('Tiếp tục','Continue'),'go','prog next',T('Tiếp tục bước kế?','Go on to the next step?')]))]:[]));
+ const cls=['','ok','warn','warn','err','err','err','warn','err'];
+ $('funcs').replaceChildren(...(d.funcs.length?[el('h2','',T('CHỨC NĂNG','FUNCTIONS')),...d.funcs.map(f=>el('div','card row','',
+  el('div','',f.n),el('div','v '+cls[f.state],f.text+(f.left?'  '+time(f.left):'')),
+  ...f.m.map((m,i)=>el('span','m m'+m.s,(f.water?(i?i+'. ':''):(i+1)+'. ')+m.n+(m.s==2?' – '+T('lỗi','tripped'):m.s?' – '+T('chạy','on'):''))),
+  btns(f.state==0||f.state==5?[T('Chạy','Start'),'go','func '+f.i+' start',T('Chạy','Start')+' “'+f.n+'”?']:[T('Dừng','Stop'),'halt','func '+f.i+' stop'],
+   f.now&&[T('Tưới ngay','Water now'),'','func '+f.i+' now',T('Tưới ngay bây giờ?','Water now?')])))]:[]));
+ const group=(h,a)=>a.length?[el('h2','',h),el('div','grid','',...a.map(t=>el('div','card'+(t.on?' on':''),'',
+  el('div','muted',t.n),el('div','v'+(t.ok?'':' err'),t.v),el('div','muted',t.a))))]:[];
+ $('tags').replaceChildren(...group('ANALOG',d.tags.filter(t=>t.an)),...group('DIGITAL',d.tags.filter(t=>!t.an)));
+ const e=d.esp;$('esp').textContent=e.c0<0?'':'ESP32: CPU '+e.c0+'% / '+e.c1+'%  ·  '+T('RAM trống ','free RAM ')+e.ram+' KB  ·  '+e.temp+'°C';
+ $('foot').textContent=(d.clock<0?T('Chưa có giờ','No clock'):T('Giờ HMI ','HMI clock ')+String(Math.floor(d.clock/60)).padStart(2,'0')+':'+String(d.clock%60).padStart(2,'0'))+'  ·  Firmware '+d.fw+'  ·  '+d.baud+' baud';
+ if(!cloud&&d.cloud){const a=el('a','',T('Tải trang điều khiển từ xa','Save the remote control page'));a.href='/remote.html';a.download='hmi-tu-xa.html';$('foot').append('  ·  ',a)}
+ texts();
+}
+const cloud=location.protocol!='http:';
+let last={},key=sessionStorage.getItem('hmiKey')||'',live=false,ver=0,hms=0,evs=[],finger=null,wake=null,sayT;
+function say(t,good){$('say').textContent=t;$('say').style.background=good?'#1e7d48':'';clearTimeout(sayT);sayT=setTimeout(()=>$('say').textContent='',4000)}
+function out(){key='';sessionStorage.removeItem('hmiKey');live=false;evs=[];finger=null;texts()}
+function texts(){
+ if(cloud)return cloudTexts();const on=last.remote;$('log').hidden=!on;$('log').textContent=key?T('Thoát điều khiển','Log out'):T('Đăng nhập để điều khiển','Log in to control');
+ $('scr').hidden=!key;$('scr').textContent=live?T('Đóng màn hình HMI','Close HMI screen'):T('Mở màn hình HMI','Open HMI screen');$('lcd').hidden=!live;
+ $('hint').textContent=on===undefined?'':!on?T('Chỉ xem. Muốn điều khiển: bật “Điều khiển từ web” ở trang Cài đặt trên HMI.','View only. To control, switch on “Web control” on the Setup page of the HMI.')
+  :live?T('Bấm thẳng lên màn hình; trên PC gõ được bằng bàn phím.','Tap the screen; on a PC you can also type.'):''}
+let line=Promise.resolve();   // one request at a time
+function ask(url,body,ms=5000){return line=line.catch(()=>0).then(async()=>{
+ const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);
+ try{const r=await fetch(url,{method:body==null?'GET':'POST',body,cache:'no-store',headers:key?{'X-Key':key}:{},signal:c.signal});
+  return {ok:r.ok,status:r.status,data:await(url=='/api/screen'&&r.ok?r.arrayBuffer():r.text())}}
+ finally{clearTimeout(t)}})}
+function box(q,pin){return new Promise(done=>{const d=$('dlg');$('q').textContent=q;$('pin').hidden=!pin;$('pin').value='';$('yes').textContent='OK';$('no').textContent=T('Hủy','Cancel');
+ d.returnValue='0';d.onclose=()=>{const v=$('pin').value;$('pin').value='';done(d.returnValue=='1'?(pin?v:true):null)};d.showModal();if(pin)$('pin').focus()})}
+async function login(){
+ const p=await box(T('Mã PIN kỹ thuật','Technician PIN'),1);if(!p)return;
+ try{const r=await ask('/api/login',p);if(!r.ok)return say(r.data);key=r.data;sessionStorage.setItem('hmiKey',key);texts()}catch(e){say(T('HMI không trả lời','No answer from the HMI'))}}
+async function cmd(b,c,q){
+ if(cloud)return cloudCmd(c,q);
+ if(!key)await login();if(!key||q&&!await box(q))return;
+ try{const r=await ask('/api/cmd',(last.ms||0)+' '+c);if(r.status==401||r.status==403)out();say(r.ok?T('HMI đã nhận lệnh','Done'):r.data,r.ok)}
+ catch(e){say(T('Không rõ lệnh đã tới HMI chưa. Hãy xem trạng thái bên dưới.','Not known whether the HMI got it. Check the state below.'))}}
+function btns(...a){return last.remote?el('div','btns','',...a.filter(Boolean).map(([t,c,x,q])=>{const b=el('button',c,t);b.onclick=()=>cmd(b,x,q);return b})):''}
+$('log').onclick=()=>key?out():login();
+$('scr').onclick=()=>{live=!live;ver=0;evs=[];finger=null;texts();if(live){screen();$('lcd').focus()}};
+const cv=$('lcd'),g=cv.getContext('2d'),img=g.createImageData(16,16);
+const at=e=>{const r=cv.getBoundingClientRect();return Math.floor((e.clientX-r.left)*320/r.width)+','+Math.floor((e.clientY-r.top)*240/r.height)};
+const kick=()=>wake&&wake();
+cv.onpointerdown=e=>{if(e.button)return;cv.setPointerCapture(e.pointerId);finger=at(e);evs.push('p'+finger);cv.focus();e.preventDefault();kick()};
+cv.onpointermove=e=>{if(finger==null)return;finger=at(e);const k=evs.length-1;if(k>0&&evs[k][0]=='p'&&evs[k-1][0]=='p')evs[k]='p'+finger;else evs.push('p'+finger);kick()};
+cv.onpointerup=cv.onpointercancel=e=>{if(finger==null)return;finger=null;evs.push('r'+at(e));kick()};
+cv.onkeydown=e=>{if(e.ctrlKey||e.altKey||e.metaKey)return;const k={Backspace:8,Enter:13,Escape:27}[e.key]||(e.key.length==1&&e.key<'\x7f'?e.key.charCodeAt(0):0);if(k){evs.push('k'+k);e.preventDefault();kick()}};
+function paint(b){
+ const d=new DataView(b);ver=d.getUint32(0,true);hms=d.getUint32(4,true);let o=8;
+ while(o<b.byteLength){const i=d.getUint16(o,true);o+=2;
+  for(let p=0;p<1024;){let n=d.getUint8(o)+1;const c=d.getUint16(o+1,true);o+=3;const r=(c>>11)*255/31,q=(c>>5&63)*255/63,l=(c&31)*255/31;
+   while(n--){img.data[p++]=r;img.data[p++]=q;img.data[p++]=l;img.data[p++]=255}}
+  g.putImageData(img,i%20*16,Math.floor(i/20)*16)}}
+let held=false;   // redrawing under a finger would lose the click
+addEventListener('pointerdown',()=>held=true,true);for(const n of ['pointerup','pointercancel'])addEventListener(n,()=>setTimeout(()=>held=false,50),true);
+let busy=false;
+async function screen(){
+ if(busy)return;busy=true;
+ while(live&&key){
+  const send=evs.splice(0,30);if(!send.length&&finger!=null)send.push('p'+finger);   // still held
+  try{const r=await ask('/api/screen',ver+' '+(hms||last.ms||0)+' '+send.join(' '));
+   if(r.ok)paint(r.data);else if(r.status==401||r.status==403){out();say(T('Hãy đăng nhập lại','Please log in again'));break}else throw 0}
+  catch(e){evs=[];finger=null;await new Promise(f=>setTimeout(f,500))}
+  if(!evs.length)await new Promise(f=>{wake=f;setTimeout(f,document.hidden?2000:120)});wake=null}
+ busy=false}
+async function poll(){
+ try{const r=await ask('/api/state',null,4000);if(!r.ok)throw 0;const d=JSON.parse(r.data);if(held)last=d;else show(d);document.body.className=''}
+ catch(e){$('lost').textContent=T('Mất kết nối với HMI – số liệu bên dưới là cũ','HMI not reachable – values below are old');document.body.className='stale'}
+ setTimeout(poll,1000)}
+
+// ---- through the cloud: a small MQTT 3.1.1 client over WebSocket
+let cf=JSON.parse(localStorage.getItem('hmiCloud')||'{}'),ws=null,up=false,rx=new Uint8Array(0),hmis={},base='',aliveAt=0,raw=null,rawAt=0,waiting=null,why='',tries=0;
+const me=[...crypto.getRandomValues(new Uint8Array(6))].map(b=>b.toString(16).padStart(2,'0')).join('');
+const enc=new TextEncoder(),dec=new TextDecoder();
+function str(s){const b=enc.encode(s);return [b.length>>8,b.length&255,...b]}
+function put(h,b){const l=[];let n=b.length;do{l.push(n%128|(n>127?128:0));n>>=7}while(n);if(ws&&ws.readyState==1)ws.send(new Uint8Array([h,...l,...b]))}
+const pub=(t,m)=>put(0x30,[...str(t),...enc.encode(m)]),sub=t=>put(0x82,[0,1,...str(t),0]);
+const id=()=>base.split('/')[1];
+function dial(){
+ if(!cf.host||!cf.pass||ws)return;
+ let w;try{w=ws=new WebSocket(cf.host.includes('//')?cf.host:'wss://'+cf.host+':8084/mqtt','mqtt')}catch(e){ws=null;return}
+ w.binaryType='arraybuffer';rx=new Uint8Array(0);
+ w.onopen=()=>put(0x10,[...str('MQTT'),4,0xC2,0,30,...str('web-'+me),...str(cf.user),...str(cf.pass)]);
+ w.onmessage=e=>{if(w!=ws)return;const a=new Uint8Array(rx.length+e.data.byteLength);a.set(rx);a.set(new Uint8Array(e.data),rx.length);rx=a;while(one());};
+ w.onclose=()=>{if(w!=ws)return;ws=null;up=false;if(waiting){waiting.no();waiting=null}texts();if(why!='login')setTimeout(dial,Math.min(30000,1000*2**tries++))}}
+function one(){   // takes one packet off rx
+ let n=0,i=1,k=0;for(;;){if(i>=rx.length)return false;const b=rx[i++];n|=(b&127)<<k;k+=7;if(!(b&128))break}
+ if(rx.length<i+n)return false;const h=rx[0],b=rx.slice(i,i+n);rx=rx.slice(i+n);
+ if(h>>4==2){if(b[1]){why='login';ws.close()}else{why='';tries=0;up=true;hmis={};base='';sub('hmi/+/online')}texts()}
+ if(h>>4==3){const l=b[0]<<8|b[1];heard(dec.decode(b.slice(2,2+l)),dec.decode(b.slice(2+l+(h&6?2:0))),h&1)}
+ return true}
+function heard(t,m,old){   // old: kept by the server, may be from long ago
+ const p=t.split('/');
+ if(p[2]=='online'){hmis[p[1]]=m=='1';if(m!='1'&&p[1]==id())raw=null;if(!base||cf.hmi==p[1]&&id()!=p[1])use(p[1]);else if(m=='1'&&p[1]==id())pub(base+'view','now');texts();return}
+ if(!base||!t.startsWith(base))return;
+ if(p[2]=='beat')aliveAt=Date.now();
+ if(p[2]=='state'){try{const d=JSON.parse(m);if(!old){raw=d;rawAt=aliveAt=Date.now()}if(held)last=d;else show(d)}catch(e){}}
+ if(p[2]=='reply'&&waiting){const w=waiting;waiting=null;w.ok(m)}}
+function use(i){if(base)put(0xA2,[0,2,...str(base+'state')]);last={};raw=null;base='hmi/'+i+'/';sub(base+'state');sub(base+'beat');sub(base+'reply/'+me);pub(base+'view','now')}
+const fresh=()=>up&&hmis[id()]&&raw&&Date.now()-aliveAt<25000;
+function tick(){   // the HMI sends only what changes; its timers run on here
+ if(!fresh()||held||document.hidden)return;const s=Math.floor((Date.now()-rawAt)/1000),p=raw.prog;
+ show({...raw,clock:raw.clock<0?-1:(raw.clock+Math.floor(s/60))%1440,...(p&&p.state==1?{prog:{...p,sec:p.sec+s}}:{}),
+  funcs:raw.funcs.map(f=>f.left&&[1,2,7].includes(f.state)?{...f,left:Math.max(1,f.left-s)}:f)})}
+function cloudTexts(){
+ const live=up&&hmis[id()],all=Object.keys(hmis);
+ $('log').hidden=$('scr').hidden=$('lcd').hidden=true;$('set').hidden=false;$('set').textContent=T('Cài đặt kết nối','Connection settings');
+ $('pick').hidden=all.length<2;if(document.activeElement!=$('pick'))$('pick').replaceChildren(...all.map(k=>{const o=el('option','','HMI '+k);o.value=k;o.selected=k==id();return o}));
+ $('hint').textContent=live&&last.remote===0?T('Chỉ xem. Muốn điều khiển: bật “Cho điều khiển” ở Cài đặt → Cloud trên HMI.','View only. To control, switch on “Allow control” under Setup > Cloud on the HMI.'):'';
+ $('lost').textContent=why=='login'?T('Sai tài khoản hoặc mật khẩu cloud','Wrong cloud user name or password'):!cf.host?T('Chưa cài đặt kết nối','Not set up yet'):!up?T('Đang nối tới cloud...','Connecting to the cloud...')
+  :!base?T('Đang tìm HMI...','Looking for the HMI...'):!hmis[id()]?T('HMI đang mất mạng – số liệu bên dưới là cũ','The HMI is offline – values below are old'):T('HMI chưa gửi số liệu mới','No new values from the HMI');
+ document.body.className=fresh()?'':'stale'}
+function talk(t,m){return new Promise((ok,no)=>{const w={ok:v=>{clearTimeout(k);ok(v)},no:()=>{clearTimeout(k);no()}},k=setTimeout(()=>{if(waiting==w)waiting=null;no()},10000);waiting=w;pub(base+t,m)})}
+async function cloudCmd(c,q){
+ if(!cf.key){await setup();if(!cf.key)return}
+ if(q&&!await box(q))return;
+ if(!up||!hmis[id()])return say(T('HMI đang không có mạng, lệnh chưa được gửi','The HMI is offline, nothing was sent'));
+ return line=line.catch(()=>0).then(async()=>{let sent=false;
+  try{const n=(await talk('ask',me)).split(' ');if(n[0]!='N')throw 0;
+   const k=await crypto.subtle.importKey('raw',enc.encode(cf.key),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+   const s=new Uint8Array(await crypto.subtle.sign('HMAC',k,enc.encode(me+' '+n[1]+' '+c)));sent=true;
+   const r=(await talk('cmd',me+' '+n[1]+' '+[...s].map(b=>b.toString(16).padStart(2,'0')).join('')+' '+c)).match(/^R (\d+) ([^]*)$/);
+   say(r[1]=='200'?T('HMI đã nhận lệnh','Done'):r[2],r[1]=='200')}
+  catch(e){say(sent?T('Không rõ lệnh đã tới HMI chưa. Hãy xem trạng thái bên dưới.','Not known whether the HMI got it. Check the state below.'):T('HMI không trả lời, lệnh chưa được gửi','No answer from the HMI, nothing was sent'))}})}
+function setup(){return new Promise(done=>{
+ const d=$('cfg');$('cq').textContent=T('Nối tới HMI qua Internet','Reach the HMI over the Internet');$('c1').textContent=T('Địa chỉ cloud','Cloud address');$('c2').textContent=T('Tài khoản cloud','Cloud user name');$('c3').textContent=T('Mật khẩu cloud','Cloud password');
+ $('c4').textContent=T('Mã điều khiển (Cài đặt → Cloud trên HMI; để trống nếu chỉ xem)','Control key (Setup > Cloud on the HMI; empty = view only)');$('cno').textContent=T('Hủy','Cancel');
+ $('chost').value=cf.host||'';$('cuser').value=cf.user||'dieukhien';$('cpass').value=cf.pass||'';$('ckey').value=cf.key||'';d.returnValue='0';
+ d.onclose=()=>{if(d.returnValue=='1'){cf={...cf,host:$('chost').value.trim(),user:$('cuser').value.trim(),pass:$('cpass').value,key:$('ckey').value.toLowerCase().replace(/[^a-z0-9]/g,'')};
+   localStorage.setItem('hmiCloud',JSON.stringify(cf));why='';tries=0;const w=ws;ws=null;up=false;if(w)w.close();dial();texts()}done()};
+ d.showModal()})}
+if(cloud){
+ $('set').onclick=setup;$('pick').onchange=e=>{cf.hmi=e.target.value;localStorage.setItem('hmiCloud',JSON.stringify(cf));use(cf.hmi);e.target.blur();texts()};
+ setInterval(()=>{if(up)put(0xC0,[]);if(up&&base&&!document.hidden)pub(base+'view',raw?'1':'now')},20000);setInterval(()=>{tick();texts()},1000);
+ document.onvisibilitychange=()=>{if(document.hidden)return;if(up&&base)pub(base+'view','now');else if(!ws&&why!='login'){tries=0;dial()}};
+ texts();if(cf.host)dial();else setup();
+}else poll();
+</script></body></html>
